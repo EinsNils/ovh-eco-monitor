@@ -193,19 +193,29 @@ def update(webhook, text):
     logging.info("Statusmeldung aktualisiert")
 
 
+def summary(values):
+    groups = {}
+    for value in values:
+        line, _, url = value.partition("\n")
+        model, _, detail = line.partition(" · ")
+        groups.setdefault((model,url), []).append(detail)
+    return "\n".join(f"**{model}** {url}\n" + "\n".join(details)
+                     for (model,url), details in groups.items())
+
+
 def publish(webhook, offers, absent, state=Path("state.json")):
     previous = set(json.loads(state.read_text())) if state.exists() else set()
     active = previous - absent
     fresh = sorted(offers.keys() - previous)
     if offers:
         text = f"**OVH ECO · {len(offers)} direkt kaufbare Konfigurationen**\n"
-        text += "\n".join(list(offers.values())[:12])
+        text += summary(list(offers.values())[:30])
     else:
         text = "OVH ECO · KS-5 / KS-5-B / RISE-1 · 32/64 GB RAM · SSD\nAktuell keine direkt kaufbaren Angebote gefunden."
     update(webhook, text)
-    for i in range(0, len(fresh), 12):
-        batch = fresh[i:i+12]
-        discord(webhook, "**OVH ECO · Jetzt bestellbar**\n"+"\n".join(offers[k] for k in batch))
+    for i in range(0, len(fresh), 30):
+        batch = fresh[i:i+30]
+        discord(webhook, "**OVH ECO · Jetzt bestellbar**\n"+summary(offers[k] for k in batch))
         active.update(batch)
         state.write_text(json.dumps(sorted(active)))
     if not fresh and (active != previous or not state.exists()):
