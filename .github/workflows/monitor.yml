@@ -1,0 +1,54 @@
+name: OVH ECO
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      test_alert:
+        description: Discord-Testmeldung senden
+        type: boolean
+        default: false
+permissions:
+  contents: write
+concurrency:
+  group: ovh-monitor
+  cancel-in-progress: false
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install -r requirements.txt
+      - name: Letzten Status laden
+        run: |
+          refs=$(git ls-remote origin refs/heads/ovh-state)
+          if [ -n "$refs" ]; then
+            git fetch --depth=1 origin refs/heads/ovh-state
+            git show FETCH_HEAD:state.json > state.json
+            echo "PREVIOUS=$(git rev-parse FETCH_HEAD)" >> "$GITHUB_ENV"
+          fi
+      - run: python -m unittest
+      - run: python monitor.py
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          TEST_ALERT: ${{ inputs.test_alert }}
+      - name: Status bei Änderung speichern
+        if: always() && hashFiles('state.json') != ''
+        run: |
+          test -f state.json || exit 0
+          git config user.name github-actions
+          git config user.email github-actions[bot]@users.noreply.github.com
+          git read-tree --empty
+          git add -f state.json
+          tree=$(git write-tree)
+          args=()
+          if [ -n "$PREVIOUS" ]; then
+            if [ "$tree" = "$(git rev-parse "$PREVIOUS^{tree}")" ]; then exit 0; fi
+            args=(-p "$PREVIOUS")
+          fi
+          commit=$(git commit-tree "$tree" "${args[@]}" -m "OVH Status")
+          git push origin "$commit:refs/heads/ovh-state"
