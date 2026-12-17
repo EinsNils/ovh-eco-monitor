@@ -21,7 +21,7 @@ class Notifications(unittest.TestCase):
                          dict(datacenter="fra", availability="1H-low")]) for c in m.MODELS]
         for _ in range(2):
             self.assertFalse(m.report(rows,lambda *_: False)[0])
-        self.assertEqual(len(m.report(rows,lambda *_: True)[0]),2)
+        self.assertEqual(len(m.report(rows,lambda *_: True)[0]),3)
         for row in rows:
             row["datacenters"][0]["availability"]="unavailable"
         self.assertFalse(m.report(rows,lambda *_: self.fail())[0])
@@ -32,3 +32,9 @@ class Notifications(unittest.TestCase):
             for offers, absent in [({},set()),({"a":"A"},set()),({"a":"A"},set()),({},set()),({"a":"A"},set()),({},{"a"}),({"a":"A"},set())]:
                 m.publish("url",offers,absent,state)
             self.assertEqual([len(c.args) for c in send.call_args_list],[3,3,2,3,3,3,3,3,2])
+
+    def test_rise(self):
+        self.assertEqual(m.product("24rise01-v2"),"https://eco.ovhcloud.com/de/rise/rise-1/")
+        pattern = m.disk_info("softraid-2x512nvme")[1]
+        self.assertTrue(pattern.match("2x 512 GB SSD NVMe Soft RAID"))
+        self.assertFalse(pattern.match("2x 512 GB HDD"))

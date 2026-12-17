@@ -95,45 +95,64 @@ def check(rows, code):
     return sorted(found) if found or not unclear else None
 
 
-MODELS = {"24sk50-v1": "KS-5", "26sk50b-v1": "KS-5-B"}
+MODELS = {"24sk50-v1": "KS-5", "26sk50b-v1": "KS-5-B", "24rise01-v2": "RISE-1"}
 DISKS = {"hardraid-3x960ssd": "3 × 960 GB SSD",
          "softraid-2x1200nvme": "2 × 1,2 TB NVMe SSD",
          "softraid-2x450nvme": "2 × 450 GB NVMe SSD"}
 
 
 def product(code):
-    return "https://eco.ovhcloud.com/de/kimsufi/" + MODELS[code].lower() + "/"
+    family = "rise" if code == "24rise01-v2" else "kimsufi"
+    return f"https://eco.ovhcloud.com/de/{family}/{MODELS[code].lower()}/"
+
+
+def disk_info(storage):
+    count, gb, kind = re.fullmatch(r"(?:soft|hard)raid-(\d+)x(\d+)(ssd|nvme)", storage).groups()
+    size = gb+r"\s*GB"
+    if int(gb) >= 1000:
+        tb = str(int(gb)/1000).rstrip("0").rstrip(".").replace(".", "[,.]")
+        size = "(?:"+size+"|"+tb+r"\s*TB)"
+    media = "NVMe" if kind == "nvme" else "SSD"
+    return (DISKS.get(storage, f"{count} × {gb} GB {media}"),
+            re.compile("^"+count+r"\s*[x×]\s*"+size+".*"+media, re.I))
 
 
 def direct(page, row, dc):
-    page.set_default_timeout(12000)
-    page.goto(product(row["planCode"]), wait_until="domcontentloaded", timeout=25000)
+    page.set_default_timeout(10000)
     site = page.get_by_role("button", name=dc+" button", exact=True)
-    site.wait_for()
-    page.wait_for_timeout(1200)
+    if page.url == "about:blank":
+        page.goto(product(row["planCode"]), wait_until="domcontentloaded", timeout=25000)
+        site.wait_for()
+        page.wait_for_timeout(4500)
+    box = site.get_by_role("checkbox")
     if not site.is_enabled():
         return False
-    site.evaluate("(el) => el.click()")
-    page.get_by_role("heading", name="Storage", exact=True).first.wait_for()
-    page.wait_for_timeout(800)
+    if not box.is_checked():
+        box.evaluate("(el) => el.click()")
+        page.wait_for_timeout(900)
+    other = page.get_by_role("tabpanel").get_by_role("checkbox", checked=True)
+    if other.count() > 1:
+        for i in reversed(range(other.count())):
+            if other.nth(i).evaluate("(el, target) => el !== target", box.element_handle()):
+                other.nth(i).evaluate("(el) => el.click()")
+                page.wait_for_timeout(750)
+    if not box.is_checked() or other.count() != 1:
+        return False
     ram = row["memory"].split("-")[1][:-1]
-    disks = {"hardraid-3x960ssd":r"3\s*[x×]\s*960\s*GB",
-             "softraid-2x1200nvme":r"2\s*[x×]\s*(?:1[,.]2\s*TB|1200\s*GB)",
-             "softraid-2x450nvme":r"2\s*[x×]\s*450\s*GB"}
     patterns = [re.compile(r"^"+ram+r"\s*GB\b", re.I),
-                re.compile("^"+disks[row["storage"]]+r".*(SSD|NVMe)", re.I)]
+                disk_info(row["storage"])[1]]
     radios = [page.get_by_role("radio", name=pat) for pat in patterns]
     for radio in radios:
         if radio.count() != 1 or not radio.is_enabled():
             return False
         if not radio.is_checked():
-            card = page.get_by_role("button",name="bm-radio-card button",exact=True).filter(has=radio)
-            card.evaluate("(el) => el.click()")
+            card = page.get_by_role("button", name="bm-radio-card button", exact=True).filter(has=radio)
+            (card if card.count() == 1 else radio).evaluate("(el) => el.click()")
             page.wait_for_timeout(800)
     buy = page.get_by_role("button", name=re.compile(
         r"^(Bestellung fortsetzen|In den Warenkorb|Jetzt bestellen|Bestellen)( arrow-right)?$", re.I))
     callback = page.get_by_role("button",name=re.compile("zurückrufen lassen", re.I))
-    return (site.is_enabled() and site.get_by_role("checkbox").is_checked()
+    return (other.count() == 1 and site.is_enabled() and site.get_by_role("checkbox").is_checked()
             and all(r.is_checked() and r.is_enabled() for r in radios)
             and not callback.count() and buy.count() == 1 and buy.is_visible() and buy.is_enabled())
 
@@ -154,9 +173,13 @@ def report(rows, verify):
             status = check([dict(row,datacenters=[item])],code)
             if status is None:
                 continue
-            if status and verify(row,dc):
+            verified = verify(row, dc) if status else False
+            if verified is None:
+                continue
+            if verified:
                 ram = row["memory"].split("-")[1][:-1]
-                offers[key] = f"{MODELS[code]} · {dc} · {ram} GB RAM · {DISKS[row['storage']]}\n<{product(code)}>"
+                place = {"fra":"Limburg", "waw":"Warschau", "lon":"Erith", "gra":"Gravelines", "rbx":"Roubaix", "sbg":"Straßburg"}.get(dc, dc)
+                offers[key] = f"{MODELS[code]} · {place} · {ram} GB RAM · {disk_info(row['storage'])[0]}\n<{product(code)}>"
             else:
                 absent.add(key)
     if seen != set(MODELS):
@@ -178,7 +201,7 @@ def publish(webhook, offers, absent, state=Path("state.json")):
         text = f"**OVH ECO · {len(offers)} direkt kaufbare Konfigurationen**\n"
         text += "\n".join(list(offers.values())[:12])
     else:
-        text = "OVH ECO · KS-5 / KS-5-B · 32/64 GB RAM · SSD\nAktuell keine direkt kaufbaren Angebote gefunden."
+        text = "OVH ECO · KS-5 / KS-5-B / RISE-1 · 32/64 GB RAM · SSD\nAktuell keine direkt kaufbaren Angebote gefunden."
     update(webhook, text)
     for i in range(0, len(fresh), 12):
         batch = fresh[i:i+12]
@@ -205,6 +228,7 @@ def main():
             rows = orderable(json.load(response), MODELS)
         with ExitStack() as stack:
             browser = None
+            pages = {}
 
             def verify(row, dc):
                 nonlocal browser
@@ -212,11 +236,18 @@ def main():
                     pw = stack.enter_context(sync_playwright())
                     browser = pw.chromium.launch(channel="chrome")
                     stack.callback(browser.close)
-                page = browser.new_page(locale="de-DE")
+                key = (row["planCode"], dc)
+                if key not in pages:
+                    pages[key] = browser.new_page(locale="de-DE")
+                page = pages[key]
                 try:
-                    return direct(page, row, dc)
-                finally:
-                    page.close()
+                    result = direct(page, row, dc)
+                    logging.info("Bestellbutton %s %s: %s", row["fqn"], dc, result)
+                    return result
+                except Exception:
+                    logging.exception("Unklare Prüfung %s", key)
+                    pages.pop(key).close()
+                    return None
 
             offers, absent = report(rows, verify)
     except Exception:
