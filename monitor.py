@@ -3,13 +3,12 @@ import logging
 import os
 import re
 import sys
-from pathlib import Path
 from urllib.request import urlopen
 
 DC = "gra eu-west-par-a rbx sbg fra waw lon".split()
 SITE = "https://eco.ovhcloud.com/de/?display=list&localization=" + "%7C".join(DC)
 API = "https://eu.api.ovh.com/v1/dedicated/server/datacenter/availabilities"
-STATE = Path("state.json")
+
 
 
 def catalog():
@@ -54,13 +53,11 @@ def orderable(rows, codes):
     return result
 
 
-def discord(url, title, locations, *, test=False):
+def discord(url, message):
     from urllib.request import Request
     if not re.fullmatch(r"https://discord[.]com/api/webhooks/[0-9]+/[A-Za-z0-9._-]+", url):
         raise ValueError("Discord-Webhook ungültig")
-    heading = "Testmeldung · kein Bestandsalarm" if test else "Bestand gemeldet"
-    body = {"content": "**OVH ECO · "+heading+"**\n"+title+"\n"+", ".join(locations)+"\n<"+SITE+">",
-            "allowed_mentions":{"parse":[]}}
+    body = {"content": message, "allowed_mentions":{"parse":[]}}
     req = Request(url+"?wait=true", data=json.dumps(body).encode(),
                   headers={"Content-Type":"application/json","User-Agent":"OVHMonitor/1.0"})
     try:
@@ -97,53 +94,101 @@ DISKS = {"hardraid-3x960ssd": "3 × 960 GB SSD",
          "softraid-2x450nvme": "2 × 450 GB NVMe SSD"}
 
 
-def process(rows, webhook, dry=False):
-    state = json.loads(STATE.read_text()) if STATE.exists() else {}
-    seen = set()
+def product(code):
+    return "https://eco.ovhcloud.com/de/kimsufi/" + MODELS[code].lower() + "/"
+
+
+def direct(page, row, dc):
+    page.set_default_timeout(12000)
+    page.goto(product(row["planCode"]), wait_until="domcontentloaded", timeout=25000)
+    site = page.get_by_role("button", name=dc+" button", exact=True)
+    site.wait_for()
+    page.wait_for_timeout(1200)
+    if not site.is_enabled():
+        return False
+    site.evaluate("(el) => el.click()")
+    page.get_by_role("heading", name="Storage", exact=True).first.wait_for()
+    page.wait_for_timeout(800)
+    ram = row["memory"].split("-")[1][:-1]
+    disks = {"hardraid-3x960ssd":r"3\s*[x×]\s*960\s*GB",
+             "softraid-2x1200nvme":r"2\s*[x×]\s*(?:1[,.]2\s*TB|1200\s*GB)",
+             "softraid-2x450nvme":r"2\s*[x×]\s*450\s*GB"}
+    patterns = [re.compile(r"^"+ram+r"\s*GB\b", re.I),
+                re.compile("^"+disks[row["storage"]]+r".*(SSD|NVMe)", re.I)]
+    radios = [page.get_by_role("radio", name=pat) for pat in patterns]
+    for radio in radios:
+        if radio.count() != 1 or not radio.is_enabled():
+            return False
+        if not radio.is_checked():
+            card = page.get_by_role("button",name="bm-radio-card button",exact=True).filter(has=radio)
+            card.evaluate("(el) => el.click()")
+            page.wait_for_timeout(800)
+    buy = page.get_by_role("button", name=re.compile(
+        r"^(Bestellung fortsetzen|In den Warenkorb|Jetzt bestellen|Bestellen)( arrow-right)?$", re.I))
+    callback = page.get_by_role("button",name=re.compile("zurückrufen lassen", re.I))
+    return (site.is_enabled() and site.get_by_role("checkbox").is_checked()
+            and all(r.is_checked() and r.is_enabled() for r in radios)
+            and not callback.count() and buy.count() == 1 and buy.is_visible() and buy.is_enabled())
+
+
+def report(rows, verify):
+    offers, seen = [], set()
     for row in rows:
         code = row["planCode"]
         if code not in MODELS or not matches_hardware(row):
             continue
-        ram = row["memory"].split("-")[1][:-1]
-        disk = DISKS.get(row["storage"], row["storage"])
         for item in row["datacenters"]:
             dc = item["datacenter"]
             if dc not in DC:
                 continue
             seen.add(code)
-            key = row["fqn"] + "/" + dc
-            status = check([dict(row, datacenters=[item])], code)
-            logging.info("%s %s", key, item["availability"])
-            if dry or status is None or bool(status) == state.get(key, False):
-                continue
-            if status:
-                title = f"{MODELS[code]} | {ram} GB RAM | {disk}"
-                discord(webhook, title, status)
-            state[key] = bool(status)
-            tmp = STATE.with_suffix(".tmp")
-            tmp.write_text(json.dumps(state, sort_keys=True))
-            tmp.replace(STATE)
+            logging.info("%s %s %s", row["fqn"], dc, item["availability"])
+            if check([dict(row,datacenters=[item])],code) and verify(row,dc):
+                ram = row["memory"].split("-")[1][:-1]
+                offers.append(f"{MODELS[code]} · {dc} · {ram} GB RAM · {DISKS[row['storage']]}\n<{product(code)}>")
     if seen != set(MODELS):
-        raise RuntimeError(f"Fehlende Modelle: {set(MODELS) - seen}")
+        raise RuntimeError("Standortdaten fehlen")
+    if offers:
+        return "**OVH ECO · Bestellbutton aktiv**\n" + "\n".join(offers[:12])
+    return "OVH ECO · KS-5 / KS-5-B · 32/64 GB RAM · SSD\nAktuell keine direkt kaufbaren Angebote gefunden."
 
 
 def main():
+    from playwright.sync_api import sync_playwright
+    from contextlib import ExitStack
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    logging.info("Prüfung gestartet")
     dry = "--dry-run" in sys.argv
     webhook = os.getenv("DISCORD_WEBHOOK")
-    if not dry and not webhook:
-        raise RuntimeError("DISCORD_WEBHOOK fehlt")
-    if not dry and os.getenv("TEST_ALERT") == "true":
-        discord(webhook, "GitHub Actions · KS-5 und KS-5-B", ["32/64 GB RAM · nur SSD"], test=True)
     try:
-        names = catalog()
-        logging.info("ECO-Website: %s", [names.get(code) for code in MODELS])
-    except Exception as exc:
-        logging.warning("ECO-Website nicht erreichbar: %s", exc)
-    with urlopen(API, timeout=25) as response:
-        rows = json.load(response)
-    process(orderable(rows, MODELS), webhook, dry)
+        try:
+            logging.info("ECO-Website: %s", catalog().keys() & MODELS.keys())
+        except Exception:
+            logging.warning("Modellliste nicht erreichbar")
+        with urlopen(API, timeout=25) as response:
+            rows = orderable(json.load(response), MODELS)
+        with ExitStack() as stack:
+            browser = None
+
+            def verify(row, dc):
+                nonlocal browser
+                if browser is None:
+                    pw = stack.enter_context(sync_playwright())
+                    browser = pw.chromium.launch(channel="chrome")
+                    stack.callback(browser.close)
+                page = browser.new_page(locale="de-DE")
+                try:
+                    return direct(page, row, dc)
+                finally:
+                    page.close()
+
+            message = report(rows, verify)
+    except Exception:
+        if not dry:
+            discord(webhook, "OVH ECO · Prüfung unvollständig. Kaufbarkeit derzeit unklar.")
+        raise
+    logging.info("%s", message)
+    if not dry:
+        discord(webhook, message)
 
 
 if __name__ == "__main__":
