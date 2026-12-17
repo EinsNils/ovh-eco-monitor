@@ -1,4 +1,3 @@
-import tempfile
 import unittest
 from unittest.mock import patch
 import monitor as m
@@ -26,12 +25,18 @@ class Notifications(unittest.TestCase):
             row["datacenters"][0]["availability"]="unavailable"
         self.assertFalse(m.report(rows,lambda *_: self.fail())[0])
 
-    def test_edit_and_restock(self):
-        with tempfile.TemporaryDirectory() as d, patch.object(m,"discord") as send, patch.dict(m.os.environ, DISCORD_STATUS_ID="123"):
-            state=m.Path(d)/"state.json"
-            for offers, absent in [({},set()),({"a":"A"},set()),({"a":"A"},set()),({},set()),({"a":"A"},set()),({},{"a"}),({"a":"A"},set())]:
-                m.publish("url",offers,absent,state)
-            self.assertEqual([len(c.args) for c in send.call_args_list],[3,3,2,3,3,3,3,3,2])
+    def test_new_post_every_run(self):
+        import io
+        import json
+        with patch.object(m, "urlopen", side_effect=lambda *a, **kw: io.BytesIO(b'{"id":"123"}')) as request:
+            for offers in ({}, {}, {"a":"RISE-1"}, {"a":"RISE-1"}):
+                m.publish("https://discord.com/api/webhooks/123/mock",offers)
+            self.assertEqual(request.call_count,4)
+            for call in request.call_args_list:
+                req = call.args[0]
+                self.assertEqual(req.get_method(),"POST")
+                self.assertNotIn("/messages/",req.full_url)
+                self.assertIn("Prüfung",json.loads(req.data)["content"])
 
     def test_rise(self):
         self.assertEqual(m.product("24rise01-v2"),"https://eco.ovhcloud.com/de/rise/rise-1/")

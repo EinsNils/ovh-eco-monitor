@@ -1,5 +1,4 @@
 import time
-from pathlib import Path
 import json
 import logging
 import os
@@ -55,21 +54,17 @@ def orderable(rows, codes):
     return result
 
 
-def discord(url, message, message_id=None):
+def discord(url, message):
     from urllib.request import Request
     if not re.fullmatch(r"https://discord[.]com/api/webhooks/[0-9]+/[A-Za-z0-9._-]+", url):
         raise ValueError("Discord-Webhook ungültig")
     body = {"content": message, "allowed_mentions":{"parse":[]}}
-    if message_id is not None:
-        if not re.fullmatch(r"[0-9]{17,20}", message_id):
-            raise ValueError("Ungültige Status-ID")
-        url += "/messages/" + message_id
-    req = Request(url+"?wait=true", method="PATCH" if message_id is not None else "POST", data=json.dumps(body).encode(),
+    req = Request(url+"?wait=true", method="POST", data=json.dumps(body).encode(),
                   headers={"Content-Type":"application/json","User-Agent":"OVHMonitor/1.0"})
     try:
         with urlopen(req, timeout=20) as response:
             received = json.load(response).get("id")
-            if not received or (message_id is not None and received != message_id):
+            if not received:
                 raise ValueError()
     except Exception as exc:
         raise RuntimeError(f"Discord: {type(exc).__name__} {getattr(exc, 'code', 0)}") from None
@@ -187,10 +182,9 @@ def report(rows, verify):
     return offers, absent
 
 
-def update(webhook, text):
-    stamp = f"Letzte Prüfung <t:{int(time.time())}:F>"
-    discord(webhook, text+"\n"+stamp, os.environ["DISCORD_STATUS_ID"])
-    logging.info("Statusmeldung aktualisiert")
+def post_status(webhook, text):
+    discord(webhook, text + f"\nPrüfung <t:{int(time.time())}:F>")
+    logging.info("Neue Discord-Nachricht bestätigt")
 
 
 def summary(values):
@@ -203,24 +197,20 @@ def summary(values):
                      for (model,url), details in groups.items())
 
 
-def publish(webhook, offers, absent, state=Path("state.json")):
-    previous = set(json.loads(state.read_text())) if state.exists() else set()
-    active = previous - absent
-    fresh = sorted(offers.keys() - previous)
+def publish(webhook, offers):
     if offers:
-        text = f"**OVH ECO · {len(offers)} direkt kaufbare Konfigurationen**\n"
-        text += summary(list(offers.values())[:30])
+        text = f"**OVH ECO · Direkt bestellbar: {len(offers)}**"
+        values = list(offers.values())
+        for n in range(len(values), 0, -1):
+            details = summary(values[:n])
+            if len(details) + len(text) < 1900:
+                text += "\n" + details
+                if n < len(values):
+                    text += f"\nWeitere Angebote: {len(values)-n}"
+                break
     else:
         text = "OVH ECO · KS-5 / KS-5-B / RISE-1 · 32/64 GB RAM · SSD\nAktuell keine direkt kaufbaren Angebote gefunden."
-    update(webhook, text)
-    for i in range(0, len(fresh), 30):
-        batch = fresh[i:i+30]
-        discord(webhook, "**OVH ECO · Jetzt bestellbar**\n"+summary(offers[k] for k in batch))
-        active.update(batch)
-        state.write_text(json.dumps(sorted(active)))
-    if not fresh and (active != previous or not state.exists()):
-        state.write_text(json.dumps(sorted(active)))
-    logging.info("Neue Angebote: %d", len(fresh))
+    post_status(webhook, text)
 
 
 def main():
@@ -262,11 +252,11 @@ def main():
             offers, absent = report(rows, verify)
     except Exception:
         if not dry:
-            update(webhook, "OVH ECO · Prüfung unvollständig. Kaufbarkeit derzeit unklar.")
+            post_status(webhook, "OVH ECO · Prüfung unvollständig. Kaufbarkeit derzeit unklar.")
         raise
     logging.info("Bestellbar: %d", len(offers))
     if not dry:
-        publish(webhook, offers, absent)
+        publish(webhook, offers)
 
 
 if __name__ == "__main__":
