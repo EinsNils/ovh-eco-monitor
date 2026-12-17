@@ -1,3 +1,5 @@
+import time
+from pathlib import Path
 import json
 import logging
 import os
@@ -53,16 +55,21 @@ def orderable(rows, codes):
     return result
 
 
-def discord(url, message):
+def discord(url, message, message_id=None):
     from urllib.request import Request
     if not re.fullmatch(r"https://discord[.]com/api/webhooks/[0-9]+/[A-Za-z0-9._-]+", url):
         raise ValueError("Discord-Webhook ungültig")
     body = {"content": message, "allowed_mentions":{"parse":[]}}
-    req = Request(url+"?wait=true", data=json.dumps(body).encode(),
+    if message_id is not None:
+        if not re.fullmatch(r"[0-9]{17,20}", message_id):
+            raise ValueError("Ungültige Status-ID")
+        url += "/messages/" + message_id
+    req = Request(url+"?wait=true", method="PATCH" if message_id is not None else "POST", data=json.dumps(body).encode(),
                   headers={"Content-Type":"application/json","User-Agent":"OVHMonitor/1.0"})
     try:
         with urlopen(req, timeout=20) as response:
-            if not json.load(response).get("id"):
+            received = json.load(response).get("id")
+            if not received or (message_id is not None and received != message_id):
                 raise ValueError()
     except Exception as exc:
         raise RuntimeError(f"Discord: {type(exc).__name__} {getattr(exc, 'code', 0)}") from None
@@ -132,7 +139,7 @@ def direct(page, row, dc):
 
 
 def report(rows, verify):
-    offers, seen = [], set()
+    offers, seen, absent = {}, set(), set()
     for row in rows:
         code = row["planCode"]
         if code not in MODELS or not matches_hardware(row):
@@ -143,14 +150,44 @@ def report(rows, verify):
                 continue
             seen.add(code)
             logging.info("%s %s %s", row["fqn"], dc, item["availability"])
-            if check([dict(row,datacenters=[item])],code) and verify(row,dc):
+            key = row["fqn"] + "/" + dc
+            status = check([dict(row,datacenters=[item])],code)
+            if status is None:
+                continue
+            if status and verify(row,dc):
                 ram = row["memory"].split("-")[1][:-1]
-                offers.append(f"{MODELS[code]} · {dc} · {ram} GB RAM · {DISKS[row['storage']]}\n<{product(code)}>")
+                offers[key] = f"{MODELS[code]} · {dc} · {ram} GB RAM · {DISKS[row['storage']]}\n<{product(code)}>"
+            else:
+                absent.add(key)
     if seen != set(MODELS):
         raise RuntimeError("Standortdaten fehlen")
+    return offers, absent
+
+
+def update(webhook, text):
+    stamp = f"Letzte Prüfung <t:{int(time.time())}:F>"
+    discord(webhook, text+"\n"+stamp, os.environ["DISCORD_STATUS_ID"])
+    logging.info("Statusmeldung aktualisiert")
+
+
+def publish(webhook, offers, absent, state=Path("state.json")):
+    previous = set(json.loads(state.read_text())) if state.exists() else set()
+    active = previous - absent
+    fresh = sorted(offers.keys() - previous)
     if offers:
-        return "**OVH ECO · Bestellbutton aktiv**\n" + "\n".join(offers[:12])
-    return "OVH ECO · KS-5 / KS-5-B · 32/64 GB RAM · SSD\nAktuell keine direkt kaufbaren Angebote gefunden."
+        text = f"**OVH ECO · {len(offers)} direkt kaufbare Konfigurationen**\n"
+        text += "\n".join(list(offers.values())[:12])
+    else:
+        text = "OVH ECO · KS-5 / KS-5-B · 32/64 GB RAM · SSD\nAktuell keine direkt kaufbaren Angebote gefunden."
+    update(webhook, text)
+    for i in range(0, len(fresh), 12):
+        batch = fresh[i:i+12]
+        discord(webhook, "**OVH ECO · Jetzt bestellbar**\n"+"\n".join(offers[k] for k in batch))
+        active.update(batch)
+        state.write_text(json.dumps(sorted(active)))
+    if not fresh and (active != previous or not state.exists()):
+        state.write_text(json.dumps(sorted(active)))
+    logging.info("Neue Angebote: %d", len(fresh))
 
 
 def main():
@@ -181,14 +218,14 @@ def main():
                 finally:
                     page.close()
 
-            message = report(rows, verify)
+            offers, absent = report(rows, verify)
     except Exception:
         if not dry:
-            discord(webhook, "OVH ECO · Prüfung unvollständig. Kaufbarkeit derzeit unklar.")
+            update(webhook, "OVH ECO · Prüfung unvollständig. Kaufbarkeit derzeit unklar.")
         raise
-    logging.info("%s", message)
+    logging.info("Bestellbar: %d", len(offers))
     if not dry:
-        discord(webhook, message)
+        publish(webhook, offers, absent)
 
 
 if __name__ == "__main__":

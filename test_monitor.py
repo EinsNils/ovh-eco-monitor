@@ -20,8 +20,15 @@ class Notifications(unittest.TestCase):
                      memory="ram-32g-ecc-2400", datacenters=[
                          dict(datacenter="fra", availability="1H-low")]) for c in m.MODELS]
         for _ in range(2):
-            self.assertIn("keine direkt",m.report(rows,lambda *_: False))
-        self.assertIn("Bestellbutton aktiv",m.report(rows,lambda *_: True))
+            self.assertFalse(m.report(rows,lambda *_: False)[0])
+        self.assertEqual(len(m.report(rows,lambda *_: True)[0]),2)
         for row in rows:
             row["datacenters"][0]["availability"]="unavailable"
-        self.assertIn("keine direkt",m.report(rows,lambda *_: self.fail()))
+        self.assertFalse(m.report(rows,lambda *_: self.fail())[0])
+
+    def test_edit_and_restock(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(m,"discord") as send, patch.dict(m.os.environ, DISCORD_STATUS_ID="123"):
+            state=m.Path(d)/"state.json"
+            for offers, absent in [({},set()),({"a":"A"},set()),({"a":"A"},set()),({},set()),({"a":"A"},set()),({},{"a"}),({"a":"A"},set())]:
+                m.publish("url",offers,absent,state)
+            self.assertEqual([len(c.args) for c in send.call_args_list],[3,3,2,3,3,3,3,3,2])
