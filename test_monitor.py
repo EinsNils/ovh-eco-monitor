@@ -53,7 +53,16 @@ class Notifications(unittest.TestCase):
                 m.publish("https://discord.com/api/webhooks/123/mock",offers)
             m.post_status("https://discord.com/api/webhooks/123/mock","Prüfung unvollständig")
             self.assertEqual(request.call_count,3)
-            for call in request.call_args_list:
+            for i,call in enumerate(request.call_args_list):
                 data=json.loads(call.args[0].data)
-                self.assertTrue(data["content"].startswith(f"<@{uid}> "))
-                self.assertEqual(data["allowed_mentions"],{"parse":[], "users":[uid]})
+                self.assertEqual(data["content"].startswith(f"<@{uid}> "), i==1)
+                self.assertEqual(data.get("flags",0),0 if i==1 else 4096)
+                self.assertEqual(data["allowed_mentions"],{"parse":[], "users":[uid] if i==1 else []})
+
+    def test_priority(self):
+        key="26sk50b-v1.ram-64g-ecc-2133.softraid-2x450nvme/fra"
+        with patch.dict(m.os.environ, DISCORD_USER_ID="123456789012345678"), patch.object(m.time,"sleep"), patch.object(m,"discord") as send:
+            for keys,count in [([],0),([key.replace("64g","32g")],1),([key.replace("26sk50b-v1","24sk50-v1")],1),([key],3),([key,key.replace("fra","gra"),"rise"],3)]:
+                send.reset_mock()
+                m.publish("url",{k:"KS-5-B · Test" for k in keys})
+                self.assertEqual(sum(call.kwargs["ping"] for call in send.call_args_list),count)

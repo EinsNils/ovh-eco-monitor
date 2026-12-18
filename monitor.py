@@ -54,15 +54,17 @@ def orderable(rows, codes):
     return result
 
 
-def discord(url, message):
+def discord(url, message, *, ping=False):
     from urllib.request import Request
     if not re.fullmatch(r"https://discord[.]com/api/webhooks/[0-9]+/[A-Za-z0-9._-]+", url):
         raise ValueError("Discord-Webhook ungültig")
-    user = os.getenv("DISCORD_USER_ID", "").strip()
+    user = os.getenv("DISCORD_USER_ID", "").strip() if ping else ""
     if user and not re.fullmatch(r"[0-9]{17,20}", user):
         raise ValueError("Ungültige Discord-Benutzer-ID")
     body = {"content": (f"<@{user}> " if user else "") + message,
             "allowed_mentions": {"parse": [], "users": [user] if user else []}}
+    if not user:
+        body["flags"] = 4096
     req = Request(url+"?wait=true", method="POST", data=json.dumps(body).encode(),
                   headers={"Content-Type":"application/json","User-Agent":"OVHMonitor/1.0"})
     try:
@@ -186,8 +188,8 @@ def report(rows, verify):
     return offers, absent
 
 
-def post_status(webhook, text):
-    discord(webhook, text + f"\nPrüfung <t:{int(time.time())}:F>")
+def post_status(webhook, text, *, ping=False):
+    discord(webhook, text + f"\nPrüfung <t:{int(time.time())}:F>", ping=ping)
     logging.info("Neue Discord-Nachricht bestätigt")
 
 
@@ -202,9 +204,11 @@ def summary(values):
 
 
 def publish(webhook, offers):
+    priority = [line for key, line in offers.items()
+                if re.fullmatch(r"26sk50b-v1[.]ram-64g-[^.]+[.](?:soft|hard)raid-\d+x\d+(?:ssd|nvme)/[^/]+", key)]
     if offers:
         text = f"**OVH ECO · Direkt bestellbar: {len(offers)}**"
-        values = list(offers.values())
+        values = priority + [v for v in offers.values() if v not in priority]
         for n in range(len(values), 0, -1):
             details = summary(values[:n])
             if len(details) + len(text) < 1800:
@@ -214,7 +218,11 @@ def publish(webhook, offers):
                 break
     else:
         text = "OVH ECO · KS-5 / KS-5-B / RISE-1 · 32/64 GB RAM · SSD\nAktuell keine direkt kaufbaren Angebote gefunden."
-    post_status(webhook, text)
+    post_status(webhook, text, ping=bool(offers))
+    if priority and os.getenv("DISCORD_USER_ID"):
+        for number in (2, 3):
+            time.sleep(3)
+            post_status(webhook, f"**KS-5-B · 64 GB · SSD · Alarm {number}/3**\n"+summary(priority[:12]), ping=True)
 
 
 def main():
