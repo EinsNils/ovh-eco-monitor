@@ -10,7 +10,7 @@ concurrency:
 jobs:
   tick:
     if: github.ref == 'refs/heads/main'
-    environment: ovh-20min
+    environment: ovh-5min
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -22,7 +22,7 @@ jobs:
           api="repos/$GITHUB_REPOSITORY/actions"
           created=$(gh api "$api/runs/$GITHUB_RUN_ID" --jq .created_at)
           elapsed=$(( $(date +%s) - $(date -d "$created" +%s) ))
-          if (( elapsed < 1190 )) || [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+          if (( elapsed < 300 )) || [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
             echo "Vorzeitiger oder wiederholter Start, keine Folgejobs."
             exit 1
           fi
