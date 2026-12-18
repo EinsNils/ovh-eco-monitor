@@ -6,3 +6,9 @@ Die Standorte sind gra, eu-west-par-a, rbx, sbg, fra, waw und lon. Die Meldungen
 Jeder Lauf sendet eine neue Discord-Nachricht mit Zeitstempel, auch bei unverändertem Bestand oder ohne Treffer. Bei positivem API-Bestand kontrolliert Playwright in Chrome die Optionen und den Bestellbutton. Keine Bestellung wird ausgelöst. Lokal mit installiertem Chrome nach pip install -r requirements.txt über python monitor.py --dry-run prüfen.
 
 Das optionale Actions-Secret DISCORD_USER_ID enthält die numerische Benutzer-ID für persönliche Erwähnungen bei jeder Meldung. Gruppen- und Rollen-Pings sind deaktiviert.
+
+## Zeitsteuerung
+
+OVH Timer wartet in der Umgebung ovh-20min jeweils 20 Minuten. Anschließend startet er einen neuen Timer und den Monitor über GitHubs kurzlebiges Workflow-Token. Die tatsächliche Startzeit hängt von der Runner-Warteschlange ab. Keine externen Token oder Zeitgeber erforderlich.
+
+OVH Timer Recovery prüft bei einem stündlich geplanten Start, ob der Timer noch aktiv ist. Nur bei einem Ausfall startet er beide Workflows neu. Zum Pausieren zuerst OVH Timer Recovery deaktivieren, dann OVH Timer deaktivieren und den wartenden Lauf abbrechen. Zum Fortsetzen beide aktivieren und OVH Timer einmal manuell starten. OVH ECO ist unabhängig für einzelne Tests startbar.

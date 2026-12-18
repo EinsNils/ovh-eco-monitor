@@ -1,0 +1,30 @@
+name: OVH Timer
+on:
+  workflow_dispatch:
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: ovh-clock
+  cancel-in-progress: false
+jobs:
+  tick:
+    if: github.ref == 'refs/heads/main'
+    environment: ovh-20min
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Wartezeit prüfen und Folgeprüfung starten
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions"
+          created=$(gh api "$api/runs/$GITHUB_RUN_ID" --jq .created_at)
+          elapsed=$(( $(date +%s) - $(date -d "$created" +%s) ))
+          if (( elapsed < 1190 )) || [[ "$GITHUB_RUN_ATTEMPT" != 1 ]]; then
+            echo "Vorzeitiger oder wiederholter Start, keine Folgejobs."
+            exit 1
+          fi
+          gh api -X POST "$api/workflows/timer.yml/dispatches" -f ref=main
+          gh api -X POST "$api/workflows/monitor.yml/dispatches" -f ref=main

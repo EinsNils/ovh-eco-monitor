@@ -1,0 +1,24 @@
+name: OVH Timer Recovery
+on:
+  schedule:
+    - cron: '13 * * * *'
+permissions:
+  actions: write
+  contents: read
+concurrency: ovh-clock-recovery
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Nur einen ausgefallenen Timer neu starten
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          api="repos/$GITHUB_REPOSITORY/actions/workflows"
+          active=$(gh api "$api/timer.yml/runs?branch=main&per_page=20" --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+          if [[ "$active" == 0 ]]; then
+            gh api -X POST "$api/timer.yml/dispatches" -f ref=main
+            gh api -X POST "$api/monitor.yml/dispatches" -f ref=main
+          fi
