@@ -58,7 +58,11 @@ def discord(url, message):
     from urllib.request import Request
     if not re.fullmatch(r"https://discord[.]com/api/webhooks/[0-9]+/[A-Za-z0-9._-]+", url):
         raise ValueError("Discord-Webhook ungültig")
-    body = {"content": message, "allowed_mentions":{"parse":[]}}
+    user = os.getenv("DISCORD_USER_ID", "").strip()
+    if user and not re.fullmatch(r"[0-9]{17,20}", user):
+        raise ValueError("Ungültige Discord-Benutzer-ID")
+    body = {"content": (f"<@{user}> " if user else "") + message,
+            "allowed_mentions": {"parse": [], "users": [user] if user else []}}
     req = Request(url+"?wait=true", method="POST", data=json.dumps(body).encode(),
                   headers={"Content-Type":"application/json","User-Agent":"OVHMonitor/1.0"})
     try:
@@ -203,7 +207,7 @@ def publish(webhook, offers):
         values = list(offers.values())
         for n in range(len(values), 0, -1):
             details = summary(values[:n])
-            if len(details) + len(text) < 1900:
+            if len(details) + len(text) < 1800:
                 text += "\n" + details
                 if n < len(values):
                     text += f"\nWeitere Angebote: {len(values)-n}"

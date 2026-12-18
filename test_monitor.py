@@ -43,3 +43,17 @@ class Notifications(unittest.TestCase):
         pattern = m.disk_info("softraid-2x512nvme")[1]
         self.assertTrue(pattern.match("2x 512 GB SSD NVMe Soft RAID"))
         self.assertFalse(pattern.match("2x 512 GB HDD"))
+
+    def test_only_personal_ping(self):
+        import io
+        import json
+        uid = "123456789012345678"
+        with patch.dict(m.os.environ, DISCORD_USER_ID=uid), patch.object(m,"urlopen",side_effect=lambda *a, **k: io.BytesIO(b'{"id":"123"}')) as request:
+            for offers in ({},{"a":"RISE-1"}):
+                m.publish("https://discord.com/api/webhooks/123/mock",offers)
+            m.post_status("https://discord.com/api/webhooks/123/mock","Prüfung unvollständig")
+            self.assertEqual(request.call_count,3)
+            for call in request.call_args_list:
+                data=json.loads(call.args[0].data)
+                self.assertTrue(data["content"].startswith(f"<@{uid}> "))
+                self.assertEqual(data["allowed_mentions"],{"parse":[], "users":[uid]})
