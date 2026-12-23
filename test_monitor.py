@@ -20,7 +20,7 @@ class Notifications(unittest.TestCase):
                          dict(datacenter="fra", availability="1H-low")]) for c in m.MODELS]
         for _ in range(2):
             self.assertFalse(m.report(rows,lambda *_: False)[0])
-        self.assertEqual(len(m.report(rows,lambda *_: True)[0]),3)
+        self.assertEqual(len(m.report(rows,lambda *_: True)[0]),2)
         for row in rows:
             row["datacenters"][0]["availability"]="unavailable"
         self.assertFalse(m.report(rows,lambda *_: self.fail())[0])
@@ -29,7 +29,7 @@ class Notifications(unittest.TestCase):
         import io
         import json
         with patch.object(m, "urlopen", side_effect=lambda *a, **kw: io.BytesIO(b'{"id":"123"}')) as request:
-            for offers in ({}, {}, {"a":"RISE-1"}, {"a":"RISE-1"}):
+            for offers in ({}, {}, {"a":"KS-5"}, {"a":"KS-5"}):
                 m.publish("https://discord.com/api/webhooks/123/mock",offers)
             self.assertEqual(request.call_count,4)
             for call in request.call_args_list:
@@ -38,18 +38,19 @@ class Notifications(unittest.TestCase):
                 self.assertNotIn("/messages/",req.full_url)
                 self.assertIn("Prüfung",json.loads(req.data)["content"])
 
-    def test_rise(self):
-        self.assertEqual(m.product("24rise01-v2"),"https://eco.ovhcloud.com/de/rise/rise-1/")
-        pattern = m.disk_info("softraid-2x512nvme")[1]
-        self.assertTrue(pattern.match("2x 512 GB SSD NVMe Soft RAID"))
-        self.assertFalse(pattern.match("2x 512 GB HDD"))
+    def test_only_kimsufi(self):
+        self.assertEqual(m.MODELS, {"24sk50-v1":"KS-5", "26sk50b-v1":"KS-5-B"})
+        self.assertEqual(m.product("26sk50b-v1"),"https://eco.ovhcloud.com/de/kimsufi/ks-5-b/")
+        pattern = m.disk_info("softraid-2x450nvme")[1]
+        self.assertTrue(pattern.match("2x 450 GB SSD NVMe Soft RAID"))
+        self.assertFalse(pattern.match("2x 450 GB HDD"))
 
     def test_only_personal_ping(self):
         import io
         import json
         uid = "123456789012345678"
         with patch.dict(m.os.environ, DISCORD_USER_ID=uid), patch.object(m,"urlopen",side_effect=lambda *a, **k: io.BytesIO(b'{"id":"123"}')) as request:
-            for offers in ({},{"a":"RISE-1"}):
+            for offers in ({},{"a":"KS-5"}):
                 m.publish("https://discord.com/api/webhooks/123/mock",offers)
             m.post_status("https://discord.com/api/webhooks/123/mock","Prüfung unvollständig")
             self.assertEqual(request.call_count,3)
@@ -62,7 +63,7 @@ class Notifications(unittest.TestCase):
     def test_priority(self):
         key="26sk50b-v1.ram-64g-ecc-2133.softraid-2x450nvme/fra"
         with patch.dict(m.os.environ, DISCORD_USER_ID="123456789012345678"), patch.object(m.time,"sleep"), patch.object(m,"discord") as send:
-            for keys,count in [([],0),([key.replace("64g","32g")],1),([key.replace("26sk50b-v1","24sk50-v1")],1),([key],3),([key,key.replace("fra","gra"),"rise"],3)]:
+            for keys,count in [([],0),([key.replace("64g","32g")],1),([key.replace("26sk50b-v1","24sk50-v1")],1),([key],3),([key,key.replace("fra","gra"),"ks5"],3)]:
                 send.reset_mock()
                 m.publish("url",{k:"KS-5-B · Test" for k in keys})
                 self.assertEqual(sum(call.kwargs["ping"] for call in send.call_args_list),count)

@@ -96,15 +96,14 @@ def check(rows, code):
     return sorted(found) if found or not unclear else None
 
 
-MODELS = {"24sk50-v1": "KS-5", "26sk50b-v1": "KS-5-B", "24rise01-v2": "RISE-1"}
+MODELS = {"24sk50-v1": "KS-5", "26sk50b-v1": "KS-5-B"}
 DISKS = {"hardraid-3x960ssd": "3 × 960 GB SSD",
          "softraid-2x1200nvme": "2 × 1,2 TB NVMe SSD",
          "softraid-2x450nvme": "2 × 450 GB NVMe SSD"}
 
 
 def product(code):
-    family = "rise" if code == "24rise01-v2" else "kimsufi"
-    return f"https://eco.ovhcloud.com/de/{family}/{MODELS[code].lower()}/"
+    return f"https://eco.ovhcloud.com/de/kimsufi/{MODELS[code].lower()}/"
 
 
 def disk_info(storage):
@@ -217,7 +216,7 @@ def publish(webhook, offers):
                     text += f"\nWeitere Angebote: {len(values)-n}"
                 break
     else:
-        text = "OVH ECO · KS-5 / KS-5-B / RISE-1 · 32/64 GB RAM · SSD\nAktuell keine direkt kaufbaren Angebote gefunden."
+        text = "OVH ECO · KS-5 / KS-5-B · 32/64 GB RAM · SSD\nAktuell keine direkt kaufbaren Angebote gefunden."
     post_status(webhook, text, ping=bool(offers))
     if priority and os.getenv("DISCORD_USER_ID"):
         for number in (2, 3):
